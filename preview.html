@@ -945,7 +945,7 @@ function insertInfoTemplate(edit){
 }
 function saveShow(edit){
   const name=v('f_name');if(!name)return toast('公演名を入れてください');
-  const data={name,price:Number(v('f_price'))||0,quota:Number(v('f_quota'))||0,seats:v('f_seats'),info:v('f_info'),features:v('f_features')};
+  const data={name,price:Math.max(0,Number(v('f_price'))||0),quota:Math.max(0,Number(v('f_quota'))||0),seats:v('f_seats'),info:v('f_info'),features:v('f_features')};
   const rows=readStgRows();
   /* 日付もステージ名も空の行と、「＋回を追加」を押しただけで何も入れていない行は無視する */
   const filled=r=>!!(r.label||(r.date&&!r.auto));
@@ -1096,7 +1096,7 @@ function openStageForm(showId,stageId){
 function saveStage(showId,stageId){
   const s=DB.shows.find(x=>x.id===showId);
   const date=v('f_sdate');
-  const price=Number(v('f_sprice'))||0;
+  const price=Math.max(0,Number(v('f_sprice'))||0);
   if(stageId){
     Object.assign(s.stages.find(x=>x.id===stageId),{date,label:v('f_slabel'),price});
   }else{
@@ -1114,10 +1114,15 @@ function saveStage(showId,stageId){
   saveData();closeModal();render();toast(stageId?'保存しました':'ステージを追加しました');
 }
 function delStage(showId,stageId){
-  if(!confirm('このステージと、紐づく予約を削除します。よろしいですか？'))return;
-  const s=DB.shows.find(x=>x.id===showId);
+  const s=DB.shows.find(x=>x.id===showId);if(!s)return;
+  const last=(s.stages||[]).length<=1;
+  if(!confirm(last
+    ?'このステージと、紐づく予約を削除します。最後の1回なので、削除後は「日程未定」の回が1つ残ります。よろしいですか？'
+    :'このステージと、紐づく予約を削除します。よろしいですか？'))return;
   s.stages=s.stages.filter(x=>x.id!==stageId);
   DB.resv=DB.resv.filter(r=>r.stageId!==stageId);
+  /* 公演には必ず回を1つ持たせる（0個のまま保存すると、次に開いたとき勝手に1つ増えて見えるため） */
+  if(!s.stages.length)s.stages=[{id:uid(),date:'',label:''}];
   if(curStage===stageId)curStage='ALL';
   saveData();closeModal();render();toast('削除しました');
 }
@@ -1370,7 +1375,11 @@ function openResvEdit(id){
 }
 function updateResv(id){
   const r=DB.resv.find(x=>x.id===id);if(!r)return;
-  Object.assign(r,{count:Number(v('f_count'))||1,seat:v('f_seat'),note:v('f_note'),paid:document.getElementById('f_paid').checked});
+  /* 枚数は1以上の整数だけ受け付ける（マイナスや0、小数で保存すると集計が狂うため） */
+  const raw=v('f_count');
+  const cnt=Number(raw);
+  if(raw===''||!Number.isInteger(cnt)||cnt<1)return toast('枚数は1以上の数字で入れてください');
+  Object.assign(r,{count:cnt,seat:v('f_seat'),note:v('f_note'),paid:document.getElementById('f_paid').checked});
   saveData();closeModal();rerenderKeep();toast('保存しました');
 }
 function removeResvModal(id){
@@ -1831,9 +1840,9 @@ function importData(input){
   rd.onload=()=>{
     try{
       const d=JSON.parse(rd.result);
-      if(!d.shows||!d.people||!d.resv)throw 0;
+      if(!d||!Array.isArray(d.shows)||!Array.isArray(d.people)||!Array.isArray(d.resv))throw 0;
       if(!confirm('現在のデータを読み込んだ内容で置き換えます。よろしいですか？'))return;
-      DB=migrate(d);saveData();render();toast('データを読み込みました');
+      DB=migrate(sanitizeImport(d));saveData();render();toast('データを読み込みました');
     }catch(e){toast('ファイルを読み込めませんでした');}
   };
   rd.readAsText(f);
@@ -2125,6 +2134,12 @@ function bkRefresh(){
   if(bkCtx&&el)el.innerHTML=bookingPanel(bkCtx.pid,bkCtx.showId,true);
 }
 function bkSnap(){lastAction={type:'resvSnap',data:JSON.stringify(DB.resv)};}
+/* 「元に戻す」の受付をやめて、表示中のお知らせも閉じる */
+function clearUndo(){
+  lastAction=null;
+  const t=document.getElementById('toast');
+  if(t){clearTimeout(t._tm);t.classList.remove('on');}
+}
 function setContact(pid,showId,status){
   const changed=applyStatus(pid,showId,null,'',status);
   bkRefresh();
@@ -2139,7 +2154,11 @@ function bkAdd(pid,showId,stageId){
 function bkStep(resvId,d){
   const r=DB.resv.find(x=>x.id===resvId);if(!r)return;
   const n=Number(r.count||1)+d;
-  if(n>=1){r.count=n;bkRefresh();return;}
+  if(n>=1){
+    /* 直前の操作の「元に戻す」が残っていると、この枚数変更まで巻き戻してしまうので取り下げる */
+    clearUndo();
+    r.count=n;bkRefresh();return;
+  }
   /* 1枚から減らす＝この回の予約を取り消す */
   if(r.paid||r.note||['zenjitsu_zumi','orei_mae','orei_zumi'].includes(r.status)){
     if(!confirm('この予約には情報が入っています。予約を取り消しますか？'))return;
@@ -2193,8 +2212,9 @@ function openBook(pid,showId){
 /* ================= 表計算用ファイル（CSV）の書き出し ================= */
 function csvCell(val){
   let s=String(val==null?'':val);
-  /* 表計算ソフトで式として実行されないよう、式に見える書き出しには ' を付ける */
-  if(/^=/.test(s)||/^[+\-@].*[(=]/.test(s))s="'"+s;
+  /* 表計算ソフトで式として実行されないよう、= + - @ などで始まる文字には ' を付けて文字として扱わせる。
+     数として渡した値（枚数・金額）はそのまま */
+  if(typeof val!=='number'&&/^[=+\-@\t\r]/.test(s))s="'"+s;
   return /[",\r\n]/.test(s)?'"'+s.replace(/"/g,'""')+'"':s;
 }
 function csvText(rows){return rows.map(r=>r.map(csvCell).join(',')).join('\r\n')+'\r\n';}
@@ -2355,8 +2375,8 @@ function rollListHtml(s){
 /* fixed=true は登録済みの回（この画面では消せない） */
 function stgRowHtml(st,fixed){
   st=st||{};
-  return `<div class="stg-row" data-id="${fixed&&st.id?st.id:''}" ${st.auto?'data-auto="1"':''} oninput="this.removeAttribute('data-auto')">
-    <input type="date" class="sd" value="${st.date||''}" aria-label="日付">
+  return `<div class="stg-row" data-id="${fixed&&st.id?esc(st.id):''}" ${st.auto?'data-auto="1"':''} oninput="this.removeAttribute('data-auto')">
+    <input type="date" class="sd" value="${esc(st.date||'')}" aria-label="日付">
     <input class="sl" value="${esc(st.label||'')}" placeholder="例：19:00" aria-label="ステージ名">
     ${fixed&&st.id?'<span class="x-sp"></span>':'<button type="button" class="x" aria-label="この行を消す" onclick="delStgRow(this)">×</button>'}
   </div>`;
@@ -2386,6 +2406,49 @@ function delStgRow(btn){
   /* 最後の1行は消さずに、中身だけ空にする */
   if(box.querySelectorAll('.stg-row').length<=1){row.querySelector('.sd').value='';row.querySelector('.sl').value='';return;}
   row.remove();
+}
+
+
+/* ================= 読み込んだファイルの点検 ================= */
+/* 半券が書き出したバックアップなら何も変わらない。手を加えられたファイルに備えて、
+   画面に組み込まれる管理番号・日付・数値・選択肢を、決まった形だけに整える */
+function sanitizeImport(d){
+  const obj=x=>x&&typeof x==='object'&&!Array.isArray(x);
+  const str=x=>x==null?'':String(x);
+  const idc=x=>str(x).replace(/[^A-Za-z0-9_\-]/g,'').slice(0,64);
+  const dat=x=>{const t=str(x);return /^\d{4}-\d{2}-\d{2}$/.test(t)?t:'';};
+  const num=x=>{const n=Number(x);return Number.isFinite(n)&&n>0?n:0;};
+  const out={shows:[],people:[],resv:[],meta:{}};
+  d.shows.filter(obj).forEach(s=>{
+    const o={...s,id:idc(s.id)||uid(),name:str(s.name),price:num(s.price),quota:num(s.quota),seats:str(s.seats),info:str(s.info),features:str(s.features)};
+    if('date' in s)o.date=dat(s.date);
+    o.stages=(Array.isArray(s.stages)?s.stages:[]).filter(obj).map(st=>{
+      const t={...st,id:idc(st.id)||uid(),date:dat(st.date),label:str(st.label)};
+      if('price' in st)t.price=num(st.price);
+      return t;
+    });
+    out.shows.push(o);
+  });
+  d.people.filter(obj).forEach(p=>{
+    const o={...p,id:idc(p.id)||uid(),name:str(p.name),kana:str(p.kana),contact:str(p.contact),personal:str(p.personal),ng:str(p.ng),group:GRP[p.group]?p.group:''};
+    if('sns' in p)o.sns=str(p.sns);
+    if('excluded' in p)o.excluded=!!p.excluded;
+    if('excludeShows' in p)o.excludeShows=(Array.isArray(p.excludeShows)?p.excludeShows:[]).map(idc).filter(Boolean);
+    o.memos=(Array.isArray(p.memos)?p.memos:[]).filter(obj).map(m=>({...m,id:idc(m.id)||uid(),date:dat(m.date),text:str(m.text)}));
+    if('no' in p){const n=Number(p.no);if(Number.isInteger(n)&&n>0)o.no=n;else delete o.no;}
+    out.people.push(o);
+  });
+  d.resv.filter(obj).forEach(r=>{
+    const c=Number(r.count);
+    out.resv.push({...r,id:idc(r.id)||uid(),showId:idc(r.showId),stageId:idc(r.stageId),personId:idc(r.personId),
+      count:Number.isInteger(c)&&c>=1?c:1,status:str(r.status),paid:!!r.paid,note:str(r.note),seat:str(r.seat)});
+  });
+  const m=obj(d.meta)?d.meta:{};
+  out.meta={guideSeen:!!m.guideSeen};
+  if(dat(m.firstSeen))out.meta.firstSeen=dat(m.firstSeen);
+  if(dat(m.lastExport))out.meta.lastExport=dat(m.lastExport);
+  if(Number.isInteger(Number(m.nextNo))&&Number(m.nextNo)>0)out.meta.nextNo=Number(m.nextNo);
+  return out;
 }
 
 /* ================= 起動 ================= */
