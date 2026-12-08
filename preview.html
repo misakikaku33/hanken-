@@ -518,6 +518,23 @@ main{padding:8px 16px calc(150px + env(safe-area-inset-bottom));max-width:640px;
 /* 連絡状況を記録できないとき（すべての回が予約済み） */
 .opt[disabled]{opacity:.42;cursor:default}
 .opts-note{font-size:11.5px;color:var(--sub);line-height:1.6;margin:-4px 0 12px}
+
+/* 顧客一覧：名前が長くても、グループの表示が押し出されて消えないようにする */
+.person .nm{display:flex;align-items:baseline;overflow:hidden;white-space:nowrap}
+.person .nm .tx{min-width:0;overflow:hidden;text-overflow:ellipsis}
+.person .nm .gp-badge{flex-shrink:0}
+/* 小さい文字ボタンの押せる範囲を、見た目を変えずに広げる */
+.links button,.sortbar button{position:relative}
+.links button::before,.sortbar button::before{content:"";position:absolute;inset:-9px -6px}
+.sortbar{padding-top:9px;margin-top:-7px}
+.back,.txt-btn{position:relative}
+.back::before,.txt-btn::before{content:"";position:absolute;inset:-8px -8px}
+/* 公演名がとても長いとき、見出しが画面を埋めないよう3行までにする（全文は「編集」で見られる） */
+.ticket h2,.ticket h3{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:3;overflow:hidden}
+/* 長いステージ名・お名前でも、右のボタンがつぶれないようにする */
+.stage-head>span{min-width:0;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden}
+.stage-head .txt-btn,.detail-head .txt-btn,.detail-head .back{flex-shrink:0;white-space:nowrap}
+.detail-head h2{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden;word-break:break-all}
 </style>
 </head>
 <body>
@@ -906,7 +923,7 @@ function openShowForm(edit){
     <button type="button" class="stg-add" onclick="addStgRow()">＋ 回を追加</button>
     <p class="note" style="margin-top:6px">${edit
       ?'日付とステージ名をここで直せます。登録済みの回を消すときは、公演の画面でその回を選び「ステージを編集」から行ってください（予約も一緒に消えるためです）。'
-      :'左に日付、右にステージ名（19:00、昼 など）を入れます。日程が決まっていなければ空のままで大丈夫です。'}</p>
+      :'左に日付、右にステージ名（19:00、昼 など）を入れます。日程が決まっていなければ空のままで大丈夫です。いらない行は × で消してください。'}</p>
     <label>席種（カンマ区切り・任意）</label><input id="f_seats" value="${esc(s.seats||'')}" placeholder="例：最前席,スタンディング,S席,A席">
     <label>公演の特徴（カンマ区切り・任意）</label><textarea id="f_features" rows="2" placeholder="例：朗読,オムニバス,トーク,ミサキカクなど&#10;※名詞で登録します">${esc(s.features||'')}</textarea>
     <p class="note" style="margin-top:4px">お客さまの「好きなこと・習慣・経歴」やメモと照らして、「この方に案内を送ろう」とご提案します。</p>
@@ -951,8 +968,8 @@ function saveShow(edit){
   const name=v('f_name');if(!name)return toast('公演名を入れてください');
   const data={name,price:Math.max(0,Number(v('f_price'))||0),quota:Math.max(0,Number(v('f_quota'))||0),seats:v('f_seats'),info:v('f_info'),features:v('f_features')};
   const rows=readStgRows();
-  /* 日付もステージ名も空の行と、「＋回を追加」を押しただけで何も入れていない行は無視する */
-  const filled=r=>!!(r.label||(r.date&&!r.auto));
+  /* 日付もステージ名も空の行だけ無視する。日付が入っている行は、見えているとおりに登録する */
+  const filled=r=>!!(r.date||r.label);
   const byDate=(a,b)=>(a.date||'9999').localeCompare(b.date||'9999');
   if(edit){
     const s=DB.shows.find(x=>x.id===edit);
@@ -1478,7 +1495,7 @@ function renderPeopleList(){
     const ps=personStats(p.id);
     return `<button class="person ${p.excluded?'excluded':''}" data-person="${p.id}" onclick="openPerson('${p.id}')">
       <span class="avatar">${esc((p.name||'?').slice(0,1))}</span>
-      <span class="info"><span class="nm">${esc(p.name)}${p.excluded?'<span class="gp-badge bd-gray">対象外</span>':gpBadge(p)}</span><span class="sb">${esc(p.contact||'　')}</span><span class="sb">案内 <b>${ps.annai}</b>回　来場 <b>${ps.visits}</b>回${ps.lastDate?`　前回 ${timeAgo(ps.lastDate)}`:''}</span></span>
+      <span class="info"><span class="nm"><span class="tx">${esc(p.name)}</span>${p.excluded?'<span class="gp-badge bd-gray">対象外</span>':gpBadge(p)}</span><span class="sb">${esc(p.contact||'　')}</span><span class="sb">案内 <b>${ps.annai}</b>回　来場 <b>${ps.visits}</b>回${ps.lastDate?`　前回 ${timeAgo(ps.lastDate)}`:''}</span></span>
     </button>`;
   }).join('');
 }
@@ -2387,7 +2404,7 @@ function rollListHtml(s){
 /* fixed=true は登録済みの回（この画面では消せない） */
 function stgRowHtml(st,fixed){
   st=st||{};
-  return `<div class="stg-row" data-id="${fixed&&st.id?esc(st.id):''}" ${st.auto?'data-auto="1"':''} oninput="this.removeAttribute('data-auto')">
+  return `<div class="stg-row" data-id="${fixed&&st.id?esc(st.id):''}">
     <input type="date" class="sd" value="${esc(st.date||'')}" aria-label="日付">
     <input class="sl" value="${esc(st.label||'')}" placeholder="例：19:00" aria-label="ステージ名">
     ${fixed&&st.id?'<span class="x-sp"></span>':'<button type="button" class="x" aria-label="この行を消す" onclick="delStgRow(this)">×</button>'}
@@ -2396,8 +2413,6 @@ function stgRowHtml(st,fixed){
 function readStgRows(){
   return [...document.querySelectorAll('#f_stages .stg-row')].map(r=>({
     id:r.dataset.id||'',
-    /* auto＝「＋回を追加」で日付が自動で入っただけで、まだ何も触っていない行 */
-    auto:r.dataset.auto==='1',
     date:r.querySelector('.sd').value||'',
     label:r.querySelector('.sl').value.trim()
   }));
@@ -2406,8 +2421,7 @@ function readStgRows(){
 function addStgRow(){
   const box=document.getElementById('f_stages');if(!box)return;
   const last=box.querySelector('.stg-row:last-child .sd');
-  const d=last?last.value:'';
-  box.insertAdjacentHTML('beforeend',stgRowHtml({date:d,auto:!!d},false));
+  box.insertAdjacentHTML('beforeend',stgRowHtml({date:last?last.value:''},false));
   const row=box.lastElementChild;
   try{row.scrollIntoView({block:'nearest'});}catch(e){}
   const nm=row.querySelector('.sl');if(nm)nm.focus();
