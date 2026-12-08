@@ -514,6 +514,10 @@ main{padding:8px 16px calc(150px + env(safe-area-inset-bottom));max-width:640px;
 .stg-row .x,.stg-row .x-sp{flex:0 0 34px;height:44px}
 .stg-row .x{border:0;background:none;color:var(--sub);font-size:22px;line-height:1;cursor:pointer;padding:0}
 .stg-add{display:block;width:100%;margin-top:8px;padding:10px;border:1.5px dashed var(--kaki);border-radius:4px;background:none;color:var(--kaki-ink);font-family:var(--maru);font-size:14px;font-weight:700;letter-spacing:.08em;cursor:pointer}
+
+/* 連絡状況を記録できないとき（すべての回が予約済み） */
+.opt[disabled]{opacity:.42;cursor:default}
+.opts-note{font-size:11.5px;color:var(--sub);line-height:1.6;margin:-4px 0 12px}
 </style>
 </head>
 <body>
@@ -2102,8 +2106,11 @@ function bookingPanel(pid,showId,inModal){
   /* 予約だけが入っている方は、連絡状況をどれも選択表示しない */
   const hasNon=DB.resv.some(r=>r.personId===pid&&r.showId===showId&&!isReserved(r));
   const curKey=res.length&&!hasNon?null:c;
+  /* すべての回が予約済みだと、連絡状況を記録する回がないので、押せない表示にして理由を添える */
+  const allRes=allStagesReserved(pid,s);
   return `<div class="lab">連絡状況（全回共通）</div>
-    <div class="opts">${keys.map(k=>`<button class="opt ${curKey===k?'on '+ST[k].cls:''}" onclick="setContact('${pid}','${showId}','${k}')">${ST[k].label}</button>`).join('')}</div>
+    <div class="opts">${keys.map(k=>`<button class="opt ${curKey===k?'on '+ST[k].cls:''}" ${allRes?'disabled':''} onclick="setContact('${pid}','${showId}','${k}')">${ST[k].label}</button>`).join('')}</div>
+    ${allRes?`<p class="opts-note">すべての回が予約済みです。連絡状況は、予約のない回があるときに記録できます。</p>`:''}
     <div class="lab">回ごとの予約</div>
     ${(s.stages||[]).length?s.stages.map(stg=>{
       const r=DB.resv.find(x=>x.personId===pid&&x.stageId===stg.id);
@@ -2140,7 +2147,12 @@ function clearUndo(){
   const t=document.getElementById('toast');
   if(t){clearTimeout(t._tm);t.classList.remove('on');}
 }
+function allStagesReserved(pid,s){
+  const st=(s&&s.stages)||[];
+  return st.length>0&&st.every(g=>DB.resv.some(r=>r.personId===pid&&r.stageId===g.id&&isReserved(r)));
+}
 function setContact(pid,showId,status){
+  if(allStagesReserved(pid,DB.shows.find(x=>x.id===showId)))return;
   const changed=applyStatus(pid,showId,null,'',status);
   bkRefresh();
   if(changed)toast(`「${ST[status].label}」にしました`);
