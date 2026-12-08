@@ -1849,8 +1849,11 @@ function closeGuide(){
 
 /* ================= モーダル ================= */
 function openModal(html){
-  document.getElementById('modalBody').innerHTML='<div class="handle"></div>'+html;
+  const m=document.getElementById('modalBody');
+  m.innerHTML='<div class="handle"></div>'+html;
   document.getElementById('modalBg').classList.add('on');
+  /* 前に開いた画面のスクロール位置が残らないよう、必ず一番上から始める */
+  m.scrollTop=0;
 }
 function closeModal(){bkCtx=null;document.getElementById('modalBg').classList.remove('on');}
 const v=id=>{const e=document.getElementById(id);return e?e.value.trim():'';};
