@@ -504,6 +504,16 @@ main{padding:8px 16px calc(150px + env(safe-area-inset-bottom));max-width:640px;
 @media(prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
 .arow .who>span{display:block}
 .notice button.tx{font-size:13px;line-height:1.5}
+
+/* 公演の登録・編集：上演回の行 */
+.stg-rows{display:flex;flex-direction:column;gap:8px}
+.stg-row{display:flex;gap:8px;align-items:center}
+.stg-row input{min-width:0;min-height:44px}
+.stg-row .sd{flex:0 0 45%}
+.stg-row .sl{flex:1 1 0}
+.stg-row .x,.stg-row .x-sp{flex:0 0 34px;height:44px}
+.stg-row .x{border:0;background:none;color:var(--sub);font-size:22px;line-height:1;cursor:pointer;padding:0}
+.stg-add{display:block;width:100%;margin-top:8px;padding:10px;border:1.5px dashed var(--kaki);border-radius:4px;background:none;color:var(--kaki-ink);font-family:var(--maru);font-size:14px;font-weight:700;letter-spacing:.08em;cursor:pointer}
 </style>
 </head>
 <body>
@@ -879,6 +889,7 @@ function openShow(id){
 /* ================= 公演フォーム ================= */
 function openShowForm(edit){
   const s=edit?DB.shows.find(x=>x.id===edit):{};
+  const rows=edit?(s.stages||[]):[{}];
   openModal(`
     <h3>${edit?'公演を編集':'公演を登録'}</h3>
     <label>公演名 *</label><input id="f_name" value="${esc(s.name||'')}" placeholder="例：歌詞から紡ぐ物語　1">
@@ -886,7 +897,12 @@ function openShowForm(edit){
       <div><label>チケット単価（円）</label><input id="f_price" type="number" inputmode="numeric" value="${s.price||''}" placeholder="2800"></div>
       <div><label>集客目標（枚・任意）</label><input id="f_quota" type="number" inputmode="numeric" value="${s.quota||''}" placeholder="10"></div>
     </div>
-    ${edit?'':`<label>初回ステージの日付（あとから追加できます）</label><input id="f_date1" type="date">`}
+    <label>上演回（ステージ）</label>
+    <div class="stg-rows" id="f_stages">${rows.map(st=>stgRowHtml(st,!!edit)).join('')}</div>
+    <button type="button" class="stg-add" onclick="addStgRow()">＋ 回を追加</button>
+    <p class="note" style="margin-top:6px">${edit
+      ?'日付とステージ名をここで直せます。登録済みの回を消すときは、公演の画面でその回を選び「ステージを編集」から行ってください（予約も一緒に消えるためです）。'
+      :'左に日付、右にステージ名（19:00、昼 など）を入れます。日程が決まっていなければ空のままで大丈夫です。'}</p>
     <label>席種（カンマ区切り・任意）</label><input id="f_seats" value="${esc(s.seats||'')}" placeholder="例：最前席,スタンディング,S席,A席">
     <label>公演の特徴（カンマ区切り・任意）</label><textarea id="f_features" rows="2" placeholder="例：朗読,オムニバス,トーク,ミサキカクなど&#10;※名詞で登録します">${esc(s.features||'')}</textarea>
     <p class="note" style="margin-top:4px">お客さまの「好きなこと・習慣・経歴」やメモと照らして、「この方に案内を送ろう」とご提案します。</p>
@@ -912,15 +928,8 @@ function fmtDateW(d){
 function insertInfoTemplate(edit){
   const ta=document.getElementById('f_info');
   const name=v('f_name');
-  /* 日付は、新規登録なら入力欄から、編集中なら登録済みの最初のステージから拾う */
-  let date='';
-  if(edit){
-    const s=DB.shows.find(x=>x.id===edit);
-    if(s)date=firstDate(s);
-  }else{
-    const el=document.getElementById('f_date1');
-    if(el)date=el.value||'';
-  }
+  /* 日付は、入力中の上演回のうち一番早い日付を拾う */
+  const date=readStgRows().map(r=>r.date).filter(Boolean).sort()[0]||'';
   const price=Number(v('f_price'))||0;
   const tpl=[
     name||'（公演名）',
@@ -937,9 +946,30 @@ function insertInfoTemplate(edit){
 function saveShow(edit){
   const name=v('f_name');if(!name)return toast('公演名を入れてください');
   const data={name,price:Number(v('f_price'))||0,quota:Number(v('f_quota'))||0,seats:v('f_seats'),info:v('f_info'),features:v('f_features')};
-  if(edit){Object.assign(DB.shows.find(x=>x.id===edit),data);}
-  else{
-    DB.shows.push({id:uid(),...data,stages:[{id:uid(),date:v('f_date1')||'',label:''}]});
+  const rows=readStgRows();
+  /* 日付もステージ名も空の行と、「＋回を追加」を押しただけで何も入れていない行は無視する */
+  const filled=r=>!!(r.label||(r.date&&!r.auto));
+  const byDate=(a,b)=>(a.date||'9999').localeCompare(b.date||'9999');
+  if(edit){
+    const s=DB.shows.find(x=>x.id===edit);
+    Object.assign(s,data);
+    s.stages=s.stages||[];
+    rows.forEach(r=>{
+      if(r.id){
+        /* 登録済みの回は、日付とステージ名だけを書き換える（単価や予約はそのまま） */
+        const st=s.stages.find(x=>x.id===r.id);
+        if(st){st.date=r.date;st.label=r.label;}
+      }else if(filled(r)){
+        s.stages.push({id:uid(),date:r.date,label:r.label,price:0});
+      }
+    });
+    s.stages.sort(byDate);
+  }else{
+    let stages=rows.filter(filled).map(r=>({id:uid(),date:r.date,label:r.label}));
+    /* 1つも入っていなければ、今までどおり「日程未定」の回を1つ作る */
+    if(!stages.length)stages=[{id:uid(),date:'',label:''}];
+    stages.sort(byDate);
+    DB.shows.push({id:uid(),...data,stages});
   }
   saveData();closeModal();render();toast(edit?'保存しました':'公演を登録しました');
 }
@@ -2318,6 +2348,44 @@ function rollListHtml(s){
       </div>${chips}
     </div>`;
   }).join('');
+}
+
+
+/* ================= 公演の登録・編集：上演回の行 ================= */
+/* fixed=true は登録済みの回（この画面では消せない） */
+function stgRowHtml(st,fixed){
+  st=st||{};
+  return `<div class="stg-row" data-id="${fixed&&st.id?st.id:''}" ${st.auto?'data-auto="1"':''} oninput="this.removeAttribute('data-auto')">
+    <input type="date" class="sd" value="${st.date||''}" aria-label="日付">
+    <input class="sl" value="${esc(st.label||'')}" placeholder="例：19:00" aria-label="ステージ名">
+    ${fixed&&st.id?'<span class="x-sp"></span>':'<button type="button" class="x" aria-label="この行を消す" onclick="delStgRow(this)">×</button>'}
+  </div>`;
+}
+function readStgRows(){
+  return [...document.querySelectorAll('#f_stages .stg-row')].map(r=>({
+    id:r.dataset.id||'',
+    /* auto＝「＋回を追加」で日付が自動で入っただけで、まだ何も触っていない行 */
+    auto:r.dataset.auto==='1',
+    date:r.querySelector('.sd').value||'',
+    label:r.querySelector('.sl').value.trim()
+  }));
+}
+/* 行を足す。同じ日の昼・夜を続けて入れやすいよう、直前の行の日付を入れておく */
+function addStgRow(){
+  const box=document.getElementById('f_stages');if(!box)return;
+  const last=box.querySelector('.stg-row:last-child .sd');
+  const d=last?last.value:'';
+  box.insertAdjacentHTML('beforeend',stgRowHtml({date:d,auto:!!d},false));
+  const row=box.lastElementChild;
+  try{row.scrollIntoView({block:'nearest'});}catch(e){}
+  const nm=row.querySelector('.sl');if(nm)nm.focus();
+}
+function delStgRow(btn){
+  const row=btn.closest('.stg-row');if(!row)return;
+  const box=row.parentNode;
+  /* 最後の1行は消さずに、中身だけ空にする */
+  if(box.querySelectorAll('.stg-row').length<=1){row.querySelector('.sd').value='';row.querySelector('.sl').value='';return;}
+  row.remove();
 }
 
 /* ================= 起動 ================= */
