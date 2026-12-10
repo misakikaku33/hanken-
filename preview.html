@@ -1640,6 +1640,45 @@ function openPersonForm(edit){
     </div>
     ${edit?`<button class="btn btn-danger" style="width:100%;margin-top:6px" onclick="delPerson('${edit}')">この顧客を削除する</button>`:''}
   `);
+  setupAutoKana();
+}
+/* 名前の入力中(変換前)の読みを拾って、ヨミガナ欄をカタカナで自動入力する。
+   ヨミガナ欄が空のときだけ動く。ヨミガナ欄を手で触ったらそれ以降は自動入力しない。
+   読みが取れない入力(予測変換の一部・貼り付け等)が混じったら、自動入力した分は消す。 */
+function setupAutoKana(){
+  const nm=document.getElementById('f_pname'),kn=document.getElementById('f_kana');
+  if(!nm||!kn||kn.value.trim())return;
+  const isKana=t=>/^[\u3041-\u3096\u30A1-\u30FA\u30FC\u309D\u309E\u30FD\u30FE]+$/.test(t);
+  const toKata=t=>t.replace(/[\u3041-\u3096]/g,c=>String.fromCharCode(c.charCodeAt(0)+0x60));
+  const noSp=t=>(t||'').replace(/[\s\u3000]/g,'');
+  let segs=nm.value?[{text:nm.value,reading:null}]:[]; /* 入力済みの名前は読みが分からない */
+  let lastKana='',lastCommit=null,auto=true;
+  let hint=document.createElement('p');hint.className='note';hint.style.marginTop='4px';
+  kn.insertAdjacentElement('afterend',hint);
+  const sync=()=>{
+    if(!auto)return;
+    const val=nm.value;let acc='';const keep=[];
+    for(const sg of segs){if(val.startsWith(acc+sg.text)){acc+=sg.text;keep.push(sg);}else break;}
+    segs=keep;
+    const rest=val.slice(acc.length);
+    if(rest){
+      let reading=null;
+      if(!noSp(rest))reading='';
+      else if(lastKana&&(lastCommit===null||rest===lastCommit)&&lastKana.length>=noSp(rest).length)reading=lastKana; /* 読みが漢字より短い=予測変換で読みが途中まで→使わない */
+      else if(isKana(noSp(rest)))reading=noSp(rest);
+      segs.push({text:rest,reading});
+    }
+    lastKana='';lastCommit=null;
+    const ok=segs.length&&segs.every(sg=>sg.reading!==null);
+    const r=ok?toKata(segs.map(sg=>sg.reading).join('')):'';
+    kn.value=r;
+    hint.textContent=r?'お名前から自動で入れました。違っていたら直してください。':'';
+  };
+  nm.addEventListener('compositionstart',()=>{lastKana='';lastCommit=null;});
+  nm.addEventListener('compositionupdate',e=>{const d=noSp(e.data);if(d&&isKana(d))lastKana=d;});
+  nm.addEventListener('compositionend',e=>{lastCommit=e.data||'';setTimeout(sync,0);});
+  nm.addEventListener('input',e=>{if(!e.isComposing)sync();});
+  kn.addEventListener('input',()=>{auto=false;hint.textContent='';});
 }
 function gpPick(btn){
   const was=btn.classList.contains('on');
